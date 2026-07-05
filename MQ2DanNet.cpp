@@ -1133,6 +1133,9 @@ void Node::node_actor(zsock_t* pipe, void* args) {
                 } else {
                     DebugSpewAlways("EVASIVE: Trying to set null.");
                 }
+
+                if (szEvasive)
+                    zstr_free(&szEvasive);
             } else if (streq(command, "EXPIRED")) {
                 char* szExpired = zmsg_popstr(msg);
                 if (IsNumber(szExpired)) {
@@ -1142,10 +1145,13 @@ void Node::node_actor(zsock_t* pipe, void* args) {
                 } else {
                     DebugSpewAlways("EXPIRED: Trying to set null.");
                 }
+
+                if (szExpired)
+                    zstr_free(&szExpired);
             } else if (streq(command, "KEEPALIVE")) {
                 char* szKeepalive = zmsg_popstr(msg);
                 if (IsNumber(szKeepalive)) {
-                    zyre_set_expired_timeout(node->_node, GetIntFromString(szKeepalive, 0));
+                    keepalive = GetIntFromString(szKeepalive, 0);
                 } else if (szKeepalive) {
                     DebugSpewAlways("KEEPALIVE: Trying to set non-numeric %s.", szKeepalive);
                 } else {
@@ -1267,7 +1273,7 @@ void Node::node_actor(zsock_t* pipe, void* args) {
                     DebugSpewAlways("MQ2DanNet: Got NULL WHISPER message from %s", name.c_str());
                 } else {
                     zmsg_addstr(message, name.c_str());
-                    zmsg_send(&message, node->_actor);
+			zmsg_send(&message, pipe);
                 }
             } else if (event_type == "SHOUT") {
                 // this presumes that group will return NULL if not a shot, which is valid in zyre if we don't set ZYRE_DEBUG or ZYRE_PEDANTIC
@@ -1284,7 +1290,7 @@ void Node::node_actor(zsock_t* pipe, void* args) {
                         // note that this goes to the end of the message
                         zmsg_addstr(message, name.c_str());
                         zmsg_addstr(message, group.c_str());
-                        zmsg_send(&message, node->_actor);
+			zmsg_send(&message, pipe);
                     }
                 }
             } else if (event_type == "EVASIVE" || event_type == "SILENT") {
@@ -1673,7 +1679,8 @@ void MQ2DanNet::Node::startup() {
 
 void MQ2DanNet::Node::set_timeout(int timeout) {
     if (IsMainThread()) {
-        zmq_setsockopt(_actor, ZMQ_RCVTIMEO, "", timeout);
+        if (_actor)
+            zsock_set_rcvtimeo(_actor, timeout);
     } else {
         PostToMainThread([this, timeout]() { this->set_timeout(timeout); });
 	}
@@ -1693,14 +1700,38 @@ void MQ2DanNet::Node::recv() {
 
     void* which = zpoller_wait(_poller, 0);
     if (which) {
-        // we currently only expect commands here for a keepalive -- this can be expanded to a full heartbeat if necessary
         zmsg_t* msg = zmsg_recv(which);
         if (msg) {
             char* command = zmsg_popstr(msg);
             if (command) {
                 if (streq(command, "PING"))
                     zstr_send(_actor, "PONG");
-				// TODO: can potentially handle PONG here like in the actor thread, but for now let's discard it
+				else if (!streq(command, "PONG")) {
+					zframe_t* body = zmsg_pop(msg);
+					char* name = zmsg_popstr(msg);
+					char* group = zmsg_popstr(msg);
+
+					if (body) {
+						std::stringstream args;
+						Archive<std::stringstream> args_ar(args);
+						args_ar << std::string(name ? name : "") << std::string(group ? group : "");
+
+						char* body_data = (char*)zframe_data(body);
+						size_t body_size = zframe_size(body);
+						args.write(body_data, body_size);
+
+						queue_command(command, std::move(args));
+					} else {
+						DebugSpewAlways("MQ2DanNet: Empty %s message in recv handler: group %s, name %s, body %s.", command, group ? group : "NULL", name ? name : "NULL", body ? "OK" : "NULL");
+					}
+
+					if (name)
+						zstr_free(&name);
+					if (group)
+						zstr_free(&group);
+					if (body)
+						zframe_destroy(&body);
+				}
                 zstr_free(&command);
             }
             zmsg_destroy(&msg);

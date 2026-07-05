@@ -359,7 +359,7 @@ void Node::node_actor(zsock_t *pipe, void *args) {
 //CZMQ_FUNC(zmsg_addstr, int, zmsg_t*, const char*);
 //CZMQ_FUNC(zmsg_send, int, zmsg_t**, void*);
                     zmsg_addstr(message, name.c_str());
-                    zmsg_send(&message, node->_actor);
+		zmsg_send(&message, pipe);
                 }
             } else if (event_type == "SHOUT") {
                 // this presumes that group will return NULL if not a shot, which is valid in zyre if we don't set ZYRE_DEBUG or ZYRE_PEDANTIC
@@ -376,7 +376,7 @@ void Node::node_actor(zsock_t *pipe, void *args) {
                         // note that this goes to the end of the message
                         zmsg_addstr(message, name.c_str());
                         zmsg_addstr(message, group.c_str()); 
-                        zmsg_send(&message, node->_actor);
+		zmsg_send(&message, pipe);
                     }
                 }
             } else if (event_type == "EVASIVE") {
